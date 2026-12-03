@@ -1,0 +1,9 @@
+# Copy to .dev.vars, which is gitignored. `wrangler dev` loads it as secrets.
+# In production this is `wrangler secret put BETTER_AUTH_SECRET` instead.
+#
+# At least 32 characters, high entropy: `openssl rand -base64 32`.
+BETTER_AUTH_SECRET=
+
+# Seals the model-provider API keys people add in Settings. Changing it makes
+# every stored key unreadable, so treat it the way you treat a database.
+CREDENTIALS_SECRET=

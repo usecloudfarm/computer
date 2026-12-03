@@ -1,0 +1,23 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    /*
+     * Resolve workspace packages through their built types, not their source.
+     *
+     * The repo-wide `@cloudfarm/source` condition points imports at each
+     * package's TypeScript, which is right for packages that share a
+     * runtime. This app is Workers-only, and a package's Node entrypoint
+     * typechecked against Workers types is a pile of conflicts about `URL`
+     * — so here the published `.d.ts` is the honest view.
+     */
+    "customConditions": [],
+    "lib": ["ES2023"],
+    "types": ["@cloudflare/workers-types"],
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "baseUrl": ".",
+    "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["src/**/*.ts", "drizzle.config.ts", "auth.config.ts"]
+}

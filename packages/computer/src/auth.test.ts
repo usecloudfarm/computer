@@ -126,6 +126,17 @@ describe("oauth", () => {
     const expired = oauthApp({ accessToken: "at-1", expiresAt: Date.now() - 1 });
     expect(() => expired.authorize(new Request("https://api.test/x"))).toThrow(/expired/);
   });
+
+  it("offers no refresh() when the app defines no refresh mechanism", () => {
+    // Absent rather than throwing, so a host can schedule a renewal only
+    // for the apps that can actually do one.
+    expect(oauthApp({ accessToken: "at-1" }).refresh).toBeUndefined();
+  });
+
+  it("tells you to rebuild, not to refresh, when there is no refresh to call", () => {
+    const expired = oauthApp({ accessToken: "at-1", expiresAt: Date.now() - 1 });
+    expect(() => expired.authorize(new Request("https://api.test/x"))).toThrow(/Rebuild it/);
+  });
 });
 
 describe("noAuth", () => {
@@ -226,5 +237,152 @@ describe("auth through a Computer", () => {
         actions: { ping: ping() },
       }),
     ).toThrow(/both auth and authorize/);
+  });
+});
+
+type Renew = NonNullable<Parameters<typeof oauth>[0]["refresh"]>;
+
+const refreshable = (renew: Renew, input: Record<string, unknown> = REFRESHABLE) =>
+  createApp({
+    id: "demo",
+    description: "A demo app.",
+    auth: oauth({ refresh: renew }),
+    http: () => ({ baseUrl: "https://api.test" }),
+    actions: { ping: ping() },
+  })(input as never);
+
+const REFRESHABLE = { accessToken: "at-1", refreshToken: "rt-1" };
+
+const bearer = (app: { authorize: (request: Request) => Request }) =>
+  app.authorize(new Request("https://api.test/x")).headers.get("authorization");
+
+describe("oauth refresh", () => {
+  it("signs later requests with the new token, on the same app object", async () => {
+    const app = refreshable(async () => ({ accessToken: "at-2" }));
+
+    expect(bearer(app)).toBe("Bearer at-1");
+    await app.refresh?.();
+    // The point of mutating in place: an app already registered with a
+    // Computer keeps working, rather than signing with a dead token.
+    expect(bearer(app)).toBe("Bearer at-2");
+  });
+
+  it("hands the refresh the current credentials, including the client", async () => {
+    let seen: Record<string, unknown> | undefined;
+    const app = refreshable(
+      async (credentials) => {
+        seen = credentials as Record<string, unknown>;
+        return { accessToken: "at-2" };
+      },
+      { accessToken: "at-1", refreshToken: "rt-1", clientId: "cid", clientSecret: "secret" },
+    );
+
+    await app.refresh?.();
+
+    expect(seen).toMatchObject({ refreshToken: "rt-1", clientId: "cid", clientSecret: "secret" });
+  });
+
+  it("keeps the old refresh token when the provider returns none", async () => {
+    // Google returns refresh_token on first consent only. A scheme that took
+    // the response as the whole truth would lose it here and never be able
+    // to refresh a second time.
+    let seen: string | undefined;
+    const app = refreshable(async (credentials) => {
+      seen = credentials.refreshToken;
+      return { accessToken: "at-next" };
+    });
+
+    await app.refresh?.();
+    await app.refresh?.();
+
+    expect(seen).toBe("rt-1");
+    expect(bearer(app)).toBe("Bearer at-next");
+  });
+
+  it("reports the new expiry so a host can schedule the next refresh", async () => {
+    const expiresAt = Date.now() + 3_600_000;
+    const app = refreshable(async () => ({ accessToken: "at-2", expiresAt }));
+
+    expect(await app.refresh?.()).toEqual({ expiresAt });
+  });
+
+  it("clears the expiry check, so an expired app works again after a refresh", async () => {
+    const app = refreshable(async () => ({ accessToken: "at-2", expiresAt: Date.now() + 60_000 }), {
+      accessToken: "at-1",
+      refreshToken: "rt-1",
+      expiresAt: Date.now() - 1,
+    });
+
+    expect(() => bearer(app)).toThrow(/expired/);
+    await app.refresh?.();
+    expect(bearer(app)).toBe("Bearer at-2");
+  });
+
+  it("points at refresh() in the expiry error once a refresh exists", () => {
+    const app = refreshable(async () => ({ accessToken: "at-2" }), {
+      accessToken: "at-1",
+      refreshToken: "rt-1",
+      expiresAt: Date.now() - 1,
+    });
+
+    expect(() => bearer(app)).toThrow(/Call refresh\(\)/);
+  });
+
+  it("keeps the old credentials when the refresh returns something unusable", async () => {
+    const app = refreshable(async () => ({ accessToken: "" }) as never);
+
+    await expect(app.refresh?.()).rejects.toThrow();
+    // A failed refresh must not leave the app holding a broken token.
+    expect(bearer(app)).toBe("Bearer at-1");
+  });
+
+  it("keeps the old credentials when the refresh itself throws", async () => {
+    const app = refreshable(async () => {
+      throw new Error("the provider revoked it");
+    });
+
+    await expect(app.refresh?.()).rejects.toThrow(/revoked/);
+    expect(bearer(app)).toBe("Bearer at-1");
+  });
+
+  it("keeps the refreshed token out of everything but a signed request", async () => {
+    const app = refreshable(async () => ({ accessToken: "at-2" }));
+    await app.refresh?.();
+
+    // The app is what a host holds and a catalogue serialises. The token
+    // must stay reachable only through authorize(), before and after a
+    // refresh — a cell that can change is still a cell nothing else reads.
+    expect(JSON.stringify(app)).not.toContain("at-2");
+    expect(JSON.stringify(app.auth)).not.toContain("at-2");
+    expect(Object.values(app).join(" ")).not.toContain("at-2");
+    expect(bearer(app)).toBe("Bearer at-2");
+  });
+
+  it("reaches a Computer that was handed the app before the refresh", async () => {
+    const app = refreshable(async () => ({ accessToken: "at-2" }));
+    const computer = new Computer({ apps: [app], storage: new MemoryStorage() });
+    const workspace = await computer.createWorkspace("u1");
+
+    const calls: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      calls.push(request.headers.get("authorization") ?? "");
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof globalThis.fetch;
+
+    try {
+      await workspace.run("demo.ping", {});
+      await app.refresh?.();
+      await workspace.run("demo.ping", {});
+    } finally {
+      globalThis.fetch = original;
+    }
+
+    // The whole reason refresh mutates in place rather than returning a new
+    // App: the Computer holds the one it was given.
+    expect(calls).toEqual(["Bearer at-1", "Bearer at-2"]);
   });
 });

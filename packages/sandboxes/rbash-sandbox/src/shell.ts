@@ -121,14 +121,28 @@ class RbashSandbox implements Sandbox {
       // and a replay per request, and most commands have neither.
       const result = this.#options.network ? await shell.execAsync(script) : shell.exec(script);
 
-      await pull(shell, this.#fs, before);
+      const refused = await pull(shell, this.#fs, before);
       shell.free();
 
+      /*
+       * A refused write is the command's problem, so it is reported as the
+       * command's output. On stderr and with a non-zero exit, because a
+       * script that thinks it saved something and did not has failed, even
+       * though every line of it ran.
+       */
+      const stderr =
+        refused.length === 0
+          ? result.stderr
+          : [result.stderr, ...refused.map((one) => `not saved — ${one}`)]
+              .filter(Boolean)
+              .join("\n");
+      const exitCode = result.exitCode === 0 && refused.length > 0 ? 1 : result.exitCode;
+
       return {
-        status: result.exitCode === 0 ? "completed" : "failed",
-        exitCode: result.exitCode,
+        status: exitCode === 0 ? "completed" : "failed",
+        exitCode,
         stdout: result.stdout,
-        stderr: result.stderr,
+        stderr,
         durationMs: Date.now() - started,
       };
     };
@@ -194,10 +208,12 @@ function fingerprint(bytes: Uint8Array): string {
  * like: `find` is one of its own builtins and reads the same in-memory
  * filesystem the script wrote to, so it sees exactly what a caller would.
  */
-async function pull(shell: Shell, fs: FileSystem, before: Map<string, string>): Promise<void> {
+async function pull(shell: Shell, fs: FileSystem, before: Map<string, string>): Promise<string[]> {
   const listing = shell.exec(`find ${WORKSPACE_ROOT} -type f 2>/dev/null`);
   const paths = listing.stdout.split("\n").filter((line) => line.startsWith(`${WORKSPACE_ROOT}/`));
   const seen = new Set(paths);
+
+  const refused: string[] = [];
 
   for (const path of paths) {
     const bytes = shell.readFileBytes(path);
@@ -205,15 +221,29 @@ async function pull(shell: Shell, fs: FileSystem, before: Map<string, string>): 
     if (before.get(path) === fingerprint(bytes)) continue;
     const workspacePath = inWorkspace(path);
     if (workspacePath === undefined) continue;
-    await fs.write(workspacePath, bytes);
+    try {
+      await fs.write(workspacePath, bytes);
+    } catch (error) {
+      /*
+       * A filesystem may refuse a write — an append-only file, a record of
+       * a day that has passed. The command has already run and may have
+       * done other, legitimate work, so one rejection must not throw that
+       * away. It is collected and reported instead.
+       */
+      refused.push(`${workspacePath}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
-  // A file the command deleted should not come back on the next push.
+  // A file the command deleted should not come back on the next push. A
+  // filesystem that refuses the delete simply keeps it, which is the
+  // behaviour a protected file wants.
   for (const path of before.keys()) {
     if (seen.has(path)) continue;
     const workspacePath = inWorkspace(path);
     if (workspacePath !== undefined) await fs.remove(workspacePath).catch(() => {});
   }
+
+  return refused;
 }
 
 /**

@@ -34,6 +34,20 @@ export interface AuthScheme<Input = unknown, Credentials = unknown> {
   toCredentials(input: Input): Credentials;
   /** Signs one request. Called per request, never memoised into a header map. */
   authorize(request: Request, credentials: Credentials): Request;
+  /**
+   * Exchanges the credentials for fresher ones.
+   *
+   * Optional, because most schemes have nothing to refresh: an API key is
+   * the same key tomorrow. A scheme that declares it makes `app.refresh()`
+   * available; one that does not leaves it undefined, so a host can tell
+   * the difference without catching an error.
+   *
+   * It returns the complete new credentials rather than a patch, so the
+   * scheme decides what carries over — which matters, because several
+   * providers return a new access token and no refresh token, and the old
+   * one has to survive.
+   */
+  refresh?(credentials: Credentials): Promise<Credentials>;
 }
 
 /** Keeps `AuthScheme`'s two type parameters inferable at the use site. */
@@ -144,6 +158,30 @@ export interface OAuthOptions {
   readonly authorizeUrl?: string;
   readonly tokenUrl?: string;
   readonly describe?: string;
+  /**
+   * How this app gets a fresher access token.
+   *
+   * Written by whoever defines the app, because only they know the
+   * provider: which endpoint, which grant, what comes back. It is handed
+   * the current credentials — including the refresh token and the client —
+   * and returns whatever changed.
+   *
+   * Leave it out and the app simply has no `refresh()`; an expired token
+   * then fails with a message saying so, as before.
+   *
+   * ```ts
+   * oauth({
+   *   refresh: async ({ refreshToken, clientId, clientSecret }) => {
+   *     const r = await fetch(TOKEN_URL, { ... });
+   *     const { access_token, expires_in } = await r.json();
+   *     return { accessToken: access_token, expiresAt: Date.now() + expires_in * 1000 };
+   *   },
+   * })
+   * ```
+   */
+  readonly refresh?: (
+    credentials: OAuthCredentials,
+  ) => Promise<Partial<OAuthCredentials> & { accessToken: string }>;
 }
 
 const OAUTH = z.object({
@@ -151,19 +189,38 @@ const OAUTH = z.object({
   refreshToken: z.string().min(1).optional(),
   /** Epoch milliseconds. Absent means unknown, not "never expires". */
   expiresAt: z.number().int().positive().optional(),
+  /**
+   * The OAuth client, when the app refreshes its own tokens.
+   *
+   * A refresh is a request to the provider's token endpoint authenticated
+   * as the client, so the client is part of what has to be held — it is a
+   * credential, and it belongs here with the others rather than in options,
+   * where a handler could read it.
+   */
+  clientId: z.string().min(1).optional(),
+  clientSecret: z.string().min(1).optional(),
 });
 export type OAuthCredentials = z.infer<typeof OAUTH>;
 
 /**
- * OAuth 2 credentials.
+ * OAuth 2 credentials, and optionally how to refresh them.
  *
- * **The flow is not implemented.** There is no consent redirect and no token
- * refresh in v1 — this defines the credential shape, validates it, and signs
- * requests with the access token. It exists now so that the shape is right
- * before anything stores it: adding `refreshToken` or an account id to a
- * stored credential later is a migration, and designing it in costs nothing
- * today. `expiresAt` is checked on use, so an expired token fails with a clear
- * message instead of an opaque 401.
+ * The consent redirect is still the host's job — this scheme never opens a
+ * browser. What it does own is the token's whole life after consent: it
+ * validates the credential shape, signs each request with the access token,
+ * and, when the app defines `refresh`, exchanges an expiring token for a
+ * fresh one through `app.refresh()`.
+ *
+ * Refresh is the app's to define rather than this scheme's because there is
+ * no single way to do it. The grant type, the endpoint, whether the client
+ * secret goes in the body or in a Basic header, whether a new refresh token
+ * comes back — all of it is per provider, and a generic implementation would
+ * be wrong for most of them while looking right.
+ *
+ * `expiresAt` is checked on use, so an expired token fails with a clear
+ * message rather than an opaque 401 — and the message differs depending on
+ * whether a refresh exists, because "call refresh()" and "get a new token"
+ * are different instructions to whoever is reading the error.
  */
 export function oauth(options: OAuthOptions = {}): AuthScheme<OAuthCredentials, OAuthCredentials> {
   const schema = OAUTH.extend({
@@ -172,6 +229,7 @@ export function oauth(options: OAuthOptions = {}): AuthScheme<OAuthCredentials, 
       .min(1)
       .describe(options.describe ?? "OAuth 2 access token."),
   });
+  const { refresh } = options;
 
   return defineAuth({
     kind: "oauth2",
@@ -181,13 +239,29 @@ export function oauth(options: OAuthOptions = {}): AuthScheme<OAuthCredentials, 
     authorize: (request, credentials) => {
       if (credentials.expiresAt !== undefined && credentials.expiresAt <= Date.now()) {
         throw new Error(
-          "The OAuth access token expired. Refresh it and rebuild the app; automatic refresh is not implemented yet.",
+          refresh
+            ? "The OAuth access token expired. Call refresh() on the app before using it again."
+            : "The OAuth access token expired, and this app defines no refresh. Rebuild it with a fresh token.",
         );
       }
       const authorized = new Request(request);
       authorized.headers.set("authorization", `Bearer ${credentials.accessToken}`);
       return authorized;
     },
+    /*
+     * The result is merged over the old credentials, not substituted for
+     * them. Several providers — Google among them — return a refresh token
+     * only on the first consent and omit it from every refresh after, so a
+     * scheme that took the response as the whole truth would throw away the
+     * one thing it needs to refresh again. The client is carried over for
+     * the same reason: the refresh function is handed it, not asked for it.
+     */
+    ...(refresh
+      ? {
+          refresh: async (credentials: OAuthCredentials) =>
+            schema.parse({ ...credentials, ...(await refresh(credentials)) }),
+        }
+      : {}),
   });
 }
 

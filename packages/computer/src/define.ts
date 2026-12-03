@@ -217,15 +217,51 @@ export function createApp<AuthInput, Options>(
   }
 
   return (input: AuthInput & Options): App => {
-    const credentials = toCredentials(id, scheme, input);
+    /*
+     * One mutable cell, read by `authorize` on every request.
+     *
+     * A refresh has to be visible to requests made after it, and an app is
+     * typically handed to a `Computer` once and used for the rest of a
+     * session — so returning a new App from `refresh()` would leave the
+     * registered one signing with a dead token. The cell is `let` rather
+     * than a field so it stays inside this closure: `refresh` and
+     * `authorize` are the only two things that can see it, which is the
+     * same guarantee the credential had before it could change.
+     */
+    let credentials = toCredentials(id, scheme, input);
     const options = parseOptions(id, definition.options, input) as Options;
     const built = assemble(definition, actions, options, (request) =>
       scheme.authorize(request, credentials),
     );
     requireAllowlist(id, built, scheme.kind !== "none");
+
+    const renew = scheme.refresh?.bind(scheme);
     return {
       ...built,
       auth: { kind: scheme.kind, input: scheme.input, credentials: scheme.credentials },
+      // Absent, not a thrower, when the scheme cannot refresh — a host
+      // reads `app.refresh` to decide whether to schedule one at all.
+      ...(renew
+        ? {
+            refresh: async (): Promise<{ expiresAt?: number | undefined }> => {
+              const fresh = await renew(credentials);
+              const parsed = scheme.credentials.safeParse(fresh);
+              if (!parsed.success) {
+                throw new Error(
+                  `${id}: refresh() returned credentials that do not match the scheme — ${issuesOf(parsed.error)}.`,
+                );
+              }
+              credentials = parsed.data;
+              /*
+               * Reported from the parsed credentials rather than from what
+               * the refresh function said, so a host never schedules
+               * against an expiry the app is not actually holding.
+               */
+              const expiresAt = (parsed.data as { expiresAt?: unknown }).expiresAt;
+              return { expiresAt: typeof expiresAt === "number" ? expiresAt : undefined };
+            },
+          }
+        : {}),
     };
   };
 }

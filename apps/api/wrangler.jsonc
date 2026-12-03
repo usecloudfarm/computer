@@ -1,0 +1,52 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cloudfarm-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-27",
+  // Better Auth uses node:crypto and AsyncLocalStorage. This date enables
+  // Node compatibility anyway; the flag says so where it can be read.
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": { "enabled": true },
+  /*
+   * The shell is a WebAssembly module from a dependency.
+   *
+   * Wrangler compiles `.wasm` under the Worker's own source by default, but
+   * not one reached through `node_modules` — and Workers refuses to compile
+   * wasm from bytes at runtime, so it has to arrive as a module through the
+   * bundler. `fallthrough` keeps the default rules for everything else.
+   */
+  "rules": [{ "type": "CompiledWasm", "globs": ["**/*.wasm"], "fallthrough": true }],
+  // One agent per chat. Pi keeps its transcript in the object's own SQLite,
+  // which is why the class is a SQLite one.
+  "durable_objects": {
+    "bindings": [
+      { "name": "CHAT_AGENT", "class_name": "ChatAgent" },
+      // One per task, holding that task's own transcript and tool calls.
+      { "name": "TASK_AGENT", "class_name": "TaskAgent" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ChatAgent"] },
+    { "tag": "v2", "new_sqlite_classes": ["TaskAgent"] },
+  ],
+  "vars": {
+    // The public origin of the app — the Next server, not this Worker, since
+    // the browser reaches /api/auth through Next's rewrite. Better Auth signs
+    // callbacks and checks origins against it.
+    "BETTER_AUTH_URL": "http://localhost:3000",
+  },
+  // Every account's files: uploads, downloads, documents, and each agent's
+  // scratch. The agents' own SOUL/MEMORY/notes are not here — those are per
+  // conversation and live in the Durable Object's SQLite.
+  "r2_buckets": [{ "binding": "DRIVE", "bucket_name": "cloudfarm-drive" }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cloudfarm",
+      // Replace with the id `wrangler d1 create cloudfarm` prints. `wrangler
+      // dev` ignores it and uses a local SQLite file under .wrangler/.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "drizzle",
+    },
+  ],
+}

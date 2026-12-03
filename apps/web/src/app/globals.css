@@ -1,0 +1,679 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace;
+}
+
+:root {
+  /*
+   * Tells the user agent which way round this page is. Without it every
+   * native colour — CanvasText inside a <dialog>, scrollbars, form controls —
+   * resolves light, which is how a modal ends up with black text on a dark
+   * card.
+   */
+  color-scheme: light;
+
+  /* The page behind the cards. Deliberately not white, or a white card would
+     have nothing to sit on. */
+  --background: #f1f1f4;
+  /* The card surface itself. */
+  --card: #ffffff;
+  /* Selected rows, hovered icons, and the other side of a conversation. */
+  --accent: #ebebef;
+  --foreground: #18181b;
+  --muted: #71717a;
+
+  /*
+   * Borders are translucent rather than a fixed grey. A solid line has to be
+   * chosen for one background and is then wrong on every other — too heavy on
+   * the card, too faint on the page. Tinting whatever is underneath keeps one
+   * value correct everywhere, and keeps it quiet.
+   */
+  --border: rgb(0 0 0 / 0.07);
+  /* A focused field says so by a shade, not a ring. Barely above the resting
+     border — enough to find, not enough to shout. */
+  --border-focus: rgb(0 0 0 / 0.16);
+
+  /*
+   * What gives a panel a surface you can read as physical: a catch-light
+   * along the top edge where the material turns, and a shadow in three
+   * layers — a tight contact shadow, a mid spread, and a wide ambient one.
+   * One blur radius alone reads as a sticker; three read as something
+   * sitting above the page.
+   */
+  --edge: rgb(255 255 255 / 0.9);
+  --sheen: transparent;
+  --shadow:
+    0 1px 2px rgb(16 16 20 / 0.05), 0 4px 10px -3px rgb(16 16 20 / 0.07),
+    0 16px 32px -16px rgb(16 16 20 / 0.14);
+  --shadow-raised: 0 1px 2px rgb(16 16 20 / 0.09), 0 2px 6px -2px rgb(16 16 20 / 0.08);
+  /* The inverse: a field you press into rather than a thing sitting on top. */
+  --shadow-well: inset 0 1px 2px rgb(16 16 20 / 0.07);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    /* Inverted on dark: the card is the lighter surface, so it reads as
+       raised rather than cut out. */
+    --background: #09090b;
+    --card: #141417;
+    --accent: #242429;
+    --foreground: #fafafa;
+    --muted: #a1a1aa;
+
+    --border: rgb(255 255 255 / 0.07);
+    --border-focus: rgb(255 255 255 / 0.16);
+
+    /* The catch-light is light on both themes, just far weaker here — on a
+       dark surface a bright edge goes from a highlight to a seam fast. */
+    --edge: rgb(255 255 255 / 0.05);
+    /* And a trace of light falling down the face of the panel, so a tall
+       card is not one flat fill from top to bottom. */
+    --sheen: rgb(255 255 255 / 0.022);
+    --shadow:
+      0 1px 2px rgb(0 0 0 / 0.45), 0 4px 10px -3px rgb(0 0 0 / 0.5),
+      0 16px 32px -16px rgb(0 0 0 / 0.75);
+    --shadow-raised: 0 1px 2px rgb(0 0 0 / 0.5), 0 2px 6px -2px rgb(0 0 0 / 0.4);
+    --shadow-well: inset 0 1px 2px rgb(0 0 0 / 0.35);
+  }
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-card: var(--card);
+  --color-accent: var(--accent);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+}
+
+/*
+ * Every pane is a card. Defined once as a utility rather than repeated across
+ * five components, so the radius and the surface cannot drift between them.
+ * `min-height: 0` and `overflow: hidden` are part of the card, not an
+ * afterthought: they are what make the pane scroll inside its own rounded
+ * corners instead of growing the page.
+ */
+@utility panel {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 0.875rem;
+  border: 1px solid var(--border);
+  /* The sheen is painted over the fill, not mixed into it, so the card keeps
+     one colour to reason about. */
+  background: linear-gradient(180deg, var(--sheen), transparent 160px), var(--card);
+  box-shadow:
+    var(--shadow),
+    inset 0 1px 0 0 var(--edge);
+}
+
+/*
+ * Small things that sit on a panel: message bubbles, avatars, buttons. Same
+ * catch-light as the panel, so a chip reads as cut from the same material
+ * rather than pasted on.
+ */
+@utility raised {
+  box-shadow:
+    var(--shadow-raised),
+    inset 0 1px 0 0 var(--edge);
+}
+
+/* Fields you type into, pressed into the panel rather than laid on it. */
+@utility well {
+  box-shadow: var(--shadow-well);
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+}
+
+/*
+ * Bot faces are alive. Idle: a slow blink and the occasional glance, each bot
+ * offset by a negative delay derived from its name — without that every face
+ * on screen blinks in lockstep, which reads as a glitch rather than a crowd.
+ * Hovering a row perks that bot up: it bobs once and starts looking about.
+ *
+ * All of it sits behind `prefers-reduced-motion`, so a person who has asked
+ * for stillness gets a static face rather than a twitching one.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .bot-eye {
+    /* Without fill-box the origin is the SVG viewport, and the lids would
+       close towards the corner instead of towards each eye's own centre. */
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: bot-blink 6s ease-in-out infinite;
+    animation-delay: var(--blink-delay, 0s);
+  }
+
+  .bot-eyes {
+    animation: bot-glance 11s ease-in-out infinite;
+    animation-delay: var(--glance-delay, 0s);
+  }
+
+  .chat-row:hover .bot-face {
+    animation: bot-perk 520ms ease-out;
+  }
+
+  .chat-row:hover .bot-eyes {
+    animation: bot-look 1.6s ease-in-out infinite;
+    animation-delay: 0s;
+  }
+
+  .chat-row:hover .bot-eye {
+    animation-duration: 2.2s;
+  }
+}
+
+@keyframes bot-blink {
+  0%,
+  91% {
+    transform: scaleY(1);
+  }
+  93.5% {
+    transform: scaleY(0.08);
+  }
+  96%,
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes bot-glance {
+  0%,
+  26% {
+    transform: translate(0, 0);
+  }
+  34%,
+  52% {
+    transform: translate(1.1px, -0.35px);
+  }
+  60%,
+  78% {
+    transform: translate(-1.1px, 0.3px);
+  }
+  86%,
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes bot-look {
+  0% {
+    transform: translate(0, 0);
+  }
+  22% {
+    transform: translate(1.7px, -0.8px);
+  }
+  48% {
+    transform: translate(-1.7px, -0.5px);
+  }
+  74% {
+    transform: translate(1.2px, 0.9px);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes bot-perk {
+  0% {
+    transform: scale(1);
+  }
+  38% {
+    transform: scale(1.13) translateY(-1px);
+  }
+  72% {
+    transform: scale(0.97);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes typing-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+/*
+ * A chat bubble is not a document.
+ *
+ * The agent is told as much, but a model will still reach for a heading or a
+ * table now and then, and the bubble has to survive it. Nothing here hides
+ * content — it degrades the shapes that do not belong so they stay readable
+ * in a narrow column instead of blowing it open.
+ */
+.bubble-prose {
+  /* A long URL or an unbroken token cannot widen the bubble. */
+  overflow-wrap: anywhere;
+}
+
+/* Headings become emphasis. A reply is not a chapter. */
+.bubble-prose :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.5em 0 0.25em;
+  font-size: inherit;
+  font-weight: 600;
+  line-height: inherit;
+}
+
+.bubble-prose :is(p, ul, ol, pre, table) {
+  margin: 0.4em 0;
+}
+
+.bubble-prose :is(p, ul, ol, pre, table):first-child {
+  margin-top: 0;
+}
+
+.bubble-prose :is(p, ul, ol, pre, table):last-child {
+  margin-bottom: 0;
+}
+
+.bubble-prose :is(ul, ol) {
+  padding-left: 1.25em;
+}
+
+.bubble-prose li {
+  margin: 0.15em 0;
+}
+
+/*
+ * A table scrolls on its own axis rather than stretching the bubble.
+ */
+.bubble-prose .words-table-wrapper,
+.bubble-prose :has(> table) {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.bubble-prose table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  font-size: 0.92em;
+}
+
+/*
+ * Horizontal rules and nothing else. The bubble is already the frame, so an
+ * outline around the table draws the same box twice, and a line between
+ * every column boxes in cells that the alignment had already separated. One
+ * rule under the header and one between rows is all the eye needs to track
+ * across a row.
+ *
+ * The `[data-markdown="root"]` in each selector is not decoration: the
+ * renderer's own grid is `[data-markdown='root'] :is(th, td)`, so a bare
+ * `.bubble-table :is(th, td)` is the less specific of the two and loses.
+ */
+.bubble-table [data-markdown="root"] table,
+.bubble-table [data-markdown="root"] :is(thead, tbody, tfoot, tr, th, td) {
+  border: 0;
+  background: none;
+}
+
+/*
+ * `separate` rather than `collapse`, with no spacing: every rule here is a
+ * cell's own bottom edge, so there is nothing to collapse, and the collapsing
+ * model would only make which cell owns a shared edge ambiguous.
+ */
+.bubble-table [data-markdown="root"] table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+}
+
+.bubble-table [data-markdown="root"] :is(th, td) {
+  border-bottom: 1px solid var(--border);
+  padding: 0.4em 0.75em;
+  text-align: left;
+  white-space: nowrap;
+}
+
+/* Flush with the bubble's own padding at both ends of the row. */
+.bubble-table [data-markdown="root"] :is(th, td):first-child {
+  padding-left: 0;
+}
+
+.bubble-table [data-markdown="root"] :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.bubble-table [data-markdown="root"] th {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/*
+ * No rule under the last row: the bubble's own edge closes the table. Scoped
+ * to the body, because the header row is also the last child of its own
+ * `thead` — and the rule under the header is the one that matters most.
+ */
+.bubble-table [data-markdown="root"] :is(tbody, tfoot) tr:last-child :is(th, td) {
+  border-bottom: 0;
+}
+
+/* Same for code: scroll it, do not let it set the bubble's width. */
+.bubble-prose pre {
+  max-width: 100%;
+  overflow-x: auto;
+  font-size: 0.92em;
+}
+
+.bubble-prose img {
+  max-width: 100%;
+  height: auto;
+}
+
+.bubble-prose blockquote {
+  margin: 0.4em 0;
+  border-left: 2px solid var(--border);
+  padding-left: 0.75em;
+}
+
+.bubble-prose hr {
+  margin: 0.6em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/*
+ * The surface an image is previewed on.
+ *
+ * A transparent PNG on a white card looks identical to an opaque white one,
+ * which matters when the question somebody opened the file to answer is
+ * whether it has a background. The squares are the convention every image
+ * editor uses for exactly this, and they are faint enough not to compete
+ * with the picture.
+ */
+@utility checkerboard {
+  --checker: light-dark(rgb(0 0 0 / 0.045), rgb(255 255 255 / 0.05));
+  background-image:
+    linear-gradient(45deg, var(--checker) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--checker) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--checker) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--checker) 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+}
+
+/*
+ * A Markdown file is a document, not a chat bubble.
+ *
+ * `bubble-prose` deliberately flattens headings and clamps tables, because a
+ * reply that reaches for a chapter heading is overreaching. A file that
+ * opens with `# Title` means it, so this is the opposite treatment: real
+ * heading sizes, real spacing, a measure to read at.
+ */
+.file-prose {
+  overflow-wrap: anywhere;
+}
+
+.file-prose :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.5em 0 0.5em;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.file-prose :is(h1, h2, h3, h4, h5, h6):first-child {
+  margin-top: 0;
+}
+
+.file-prose h1 {
+  font-size: 1.6em;
+}
+
+.file-prose h2 {
+  font-size: 1.3em;
+}
+
+.file-prose h3 {
+  font-size: 1.1em;
+}
+
+.file-prose :is(p, ul, ol, pre, table, blockquote) {
+  margin: 0.9em 0;
+}
+
+.file-prose :is(ul, ol) {
+  padding-left: 1.4em;
+}
+
+.file-prose :is(ul, ol) {
+  list-style: revert;
+}
+
+.file-prose li {
+  margin: 0.3em 0;
+}
+
+.file-prose pre {
+  overflow-x: auto;
+  border-radius: 0.75rem;
+  background: var(--accent);
+  padding: 0.75rem 1rem;
+}
+
+.file-prose :not(pre) > code {
+  border-radius: 0.3rem;
+  background: var(--accent);
+  padding: 0.1em 0.3em;
+  font-size: 0.9em;
+}
+
+/* Horizontal rules only, as everywhere else tables appear in this app. */
+.file-prose table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.file-prose :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 0.4em 0.75em;
+  text-align: left;
+}
+
+.file-prose th {
+  font-weight: 600;
+}
+
+.file-prose blockquote {
+  border-left: 2px solid var(--border);
+  padding-left: 1em;
+  color: var(--muted);
+}
+
+.file-prose img {
+  max-width: 100%;
+  border-radius: 0.5rem;
+}
+
+.file-prose hr {
+  margin: 1.5em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/*
+ * A details panel arriving beside the content.
+ *
+ * The motion is a negative margin, not a width: the panel keeps its own size
+ * throughout and is pushed past the right edge of the shell, where the
+ * `overflow-hidden` already there clips it. Animating width instead would
+ * squash the card, its text reflowing as it went, which reads as a panel
+ * being crushed rather than one leaving.
+ *
+ * `@starting-style` is what makes it arrive. A newly inserted element has
+ * only ever held its final values, so there is nothing for the browser to
+ * transition *from* and it simply appears. This declares where it comes
+ * from. The obvious alternative — mount it closed, then flip it open a frame
+ * later with requestAnimationFrame — loses a race it cannot see: both frames
+ * can be spent before the first paint, and the panel pops in at full size.
+ *
+ * The width is given by the component rather than measured, so the closed
+ * position is correct on the very first render. Measuring it meant one pass
+ * where the distance was still unknown, and the panel started its journey
+ * already home.
+ *
+ * The easing is the one iOS uses for sheets — most of the distance covered
+ * early, so the panel reads as arriving rather than as being dragged, and
+ * the last few pixels settle instead of stopping.
+ */
+.side-panel {
+  --slide: 260ms;
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  /* The shell's `gap-1.5`, taken back while closed so the pane beside this
+     one does not jump by the gutter at the moment it unmounts. */
+  --gutter: 0.375rem;
+
+  /* A flex box so the card inside is stretched to the shell's full height.
+     As a plain block it would be only as tall as its own contents, leaving
+     the card stopping halfway down beside a full-height list. */
+  display: flex;
+  width: var(--side-panel-w);
+  flex: none;
+  margin-right: 0;
+  opacity: 1;
+
+  transition:
+    margin-right var(--slide) var(--ease),
+    opacity 180ms ease-out;
+}
+
+/*
+ * Only a panel that says it is arriving. One replacing another already on
+ * screen — the Files list handing over to the file viewer, which is what a
+ * double click does — marks itself `data-enter="false"` and simply takes
+ * the other's place, because sliding in over a panel that was already there
+ * plays the same animation twice.
+ */
+@starting-style {
+  .side-panel[data-enter="true"] {
+    margin-right: calc(-1 * (var(--side-panel-w) + var(--gutter)));
+    opacity: 0;
+  }
+}
+
+.side-panel[data-open="false"] {
+  margin-right: calc(-1 * (var(--side-panel-w) + var(--gutter)));
+  opacity: 0;
+}
+
+/*
+ * Reduced motion gets the result without the journey.
+ *
+ * Not `transition: none` alone: the component still waits out the slide
+ * before unmounting, so the panel would sit there, finished, doing nothing.
+ * It asks `matchMedia` the same question and unmounts at once.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .side-panel {
+    transition: none;
+  }
+}
+
+/*
+ * A segmented control: the track, and the segment that is selected.
+ *
+ * The selected segment has to read as lifted off the track in both themes,
+ * and no single colour token does that. The surfaces are not ordered the
+ * same way light and dark: on light `--card` is the brightest thing on the
+ * page and `--accent` sits below it, while on dark the order inverts and
+ * `--accent` is the brightest. So a thumb painted `--card` looks raised in
+ * daylight and like a hole cut in the track after dark — which is what the
+ * `raised` shadow on it was then arguing against.
+ *
+ * `light-dark()` picks the right end of the ramp each time: the track is
+ * always the recessed surface, the thumb always the one above it.
+ */
+@utility segment-track {
+  background: light-dark(var(--accent), var(--background));
+}
+
+@utility segment-thumb {
+  background: light-dark(var(--card), var(--accent));
+}
+
+/*
+ * A new action line arrives rather than replacing the last in place.
+ *
+ * A tool call every few hundred milliseconds swapping text in a fixed box
+ * reads as a flicker; a short fade says one thing finished and another
+ * started. Short enough not to lag behind a quick sequence of calls.
+ */
+.action-line {
+  animation: action-in 180ms ease-out;
+}
+
+@keyframes action-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .action-line {
+    animation: none;
+  }
+}
+
+/*
+ * The agent's face while it is working.
+ *
+ * A breath rather than a spin: a spinner says a machine is busy, and this
+ * is meant to read as somebody thinking. Slow enough to be calm, and it
+ * moves the whole face rather than any one feature, so it works for every
+ * avatar shape.
+ */
+.thinking {
+  animation: thinking-breath 2s ease-in-out infinite;
+  transform-origin: center;
+}
+
+@keyframes thinking-breath {
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking {
+    animation: none;
+    opacity: 0.8;
+  }
+}

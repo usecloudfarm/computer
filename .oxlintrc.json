@@ -71,6 +71,7 @@
     "**/node_modules/**",
     "**/coverage/**",
     "**/.wrangler/**",
+    "**/.next/**",
     "**/vendor/**"
   ]
 }

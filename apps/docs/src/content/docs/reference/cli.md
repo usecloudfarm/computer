@@ -7,7 +7,7 @@ sidebar:
 
 ```bash
 pnpm install
-pnpm dev            # the playground: http://localhost:5173
+pnpm dev            # web on :3000, api on :8787
 pnpm build
 pnpm test           # node
 pnpm test:workers   # workerd
@@ -27,7 +27,8 @@ packages/
   toolsets/              agent framework adapters
   integrations/          apps
 apps/
-  web/                   the playground
+  web/                   Next.js front end
+  api/                   Hono on Workers, Better Auth, Drizzle over D1
   docs/                  this site
 ```
 

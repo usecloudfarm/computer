@@ -12,9 +12,13 @@
         "tsup.config.ts",
         "vite.config.ts",
         "astro.config.mjs",
+        "next.config.ts",
+        "postcss.config.mjs",
+        "wrangler.jsonc",
+        "drizzle/**",
         "package.json"
       ],
-      "outputs": ["dist/**"]
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
     },
     "dev": {
       "cache": false,
@@ -39,7 +43,11 @@
       "persistent": true
     },
     "typecheck": {
-      "inputs": ["src/**", "server/**", "tsconfig*.json", "package.json"],
+      // `^build` because apps/api resolves workspace packages through their
+      // published types rather than their source: without the build there
+      // are no `.d.ts` files to resolve to.
+      "dependsOn": ["^build"],
+      "inputs": ["src/**", "server/**", "tsconfig*.json", "next.config.ts", "package.json"],
       "outputs": []
     },
     "lint": {

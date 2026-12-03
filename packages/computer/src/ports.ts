@@ -159,6 +159,20 @@ export interface App extends Described {
   actions(): readonly ActionDefinition[];
   /** Applies the app's credential. Called per request; the token stays in this closure. */
   authorize(request: Request): Request;
+  /**
+   * Replaces the held credential with a fresher one, in place.
+   *
+   * Present only when the app's auth scheme defines a refresh — so a host
+   * can check `app.refresh` rather than call it and catch. Every subsequent
+   * `authorize()` signs with the new token; the app object does not change
+   * identity, which is what makes this usable for an app already registered
+   * with a `Computer`.
+   *
+   * It returns the new expiry so a host can schedule the next refresh, and
+   * nothing else: the token itself stays inside the closure, exactly as it
+   * does for `authorize`.
+   */
+  refresh?(): Promise<{ expiresAt?: number | undefined }>;
 }
 
 // --- code mode --------------------------------------------------------------

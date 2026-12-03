@@ -1,0 +1,1 @@
+ALTER TABLE `chats` ADD `unread` integer DEFAULT 0 NOT NULL;

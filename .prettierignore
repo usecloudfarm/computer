@@ -11,5 +11,19 @@ packages/rbash/vendor/
 apps/docs/dist/
 apps/docs/.astro/
 
+# Next's build output, and the type shim it writes.
+apps/web/.next/
+apps/web/next-env.d.ts
+
+# drizzle-kit's generated SQL and journal.
+apps/api/drizzle/
+
+# Better Auth's CLI writes this one; formatting it would make every
+# `pnpm auth:generate` show up as a diff.
+apps/api/src/db/auth-schema.ts
+
 # Build Output the cf CLI writes next to a project before uploading.
 .cloudflare/
+
+# Copied from pdfjs-dist before dev and build; not ours to format.
+apps/web/public/pdf.worker.min.mjs
